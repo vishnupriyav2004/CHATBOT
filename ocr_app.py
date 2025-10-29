@@ -10,6 +10,7 @@ import os
 import platform
 import subprocess
 import base64
+import re
 
 # ===== TESSERACT CONFIG =====
 def configure_tesseract():
@@ -61,6 +62,25 @@ def get_image_base64(uploaded_file):
         return f"data:{mime};base64,{b64}"
     except:
         return None
+
+def derive_topic_from_text(text, max_words=6):
+    """Get the 'topic' for a chat from first sentence and return up to max_words words."""
+    if not text or not text.strip():
+        return "New chat"
+    # Normalize whitespace
+    txt = re.sub(r'\s+', ' ', text.strip())
+    # Split by sentence enders (., ?, !) or newline
+    parts = re.split(r'[.?!\n]', txt)
+    first = parts[0].strip() if parts else txt
+    if not first:
+        first = txt
+    words = first.split()
+    if len(words) <= max_words:
+        topic = ' '.join(words)
+    else:
+        topic = ' '.join(words[:max_words]) + "..."
+    # Capitalize first letter for neatness
+    return topic[0].upper() + topic[1:] if topic else "New chat"
 
 # ===== STREAMLIT CONFIG =====
 st.set_page_config(
@@ -147,11 +167,13 @@ st.markdown("""
     .bubble.user {
         background: #000000;
         color: #ececf1;
+        max-width: 50%;
     }
     
     .bubble.assistant {
         background: #000000;
         color: #ececf1;
+        
     }
     
     /* File upload and image preview */
@@ -348,28 +370,28 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ===== SESSION STATE =====
-if "chats" not in st.session_state: 
-    st.session_state.chats = {}
-if "active_chat" not in st.session_state: 
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = {}
+if "active_chat" not in st.session_state:
     st.session_state.active_chat = None
-if "tesseract_configured" not in st.session_state: 
+if "tesseract_configured" not in st.session_state:
     st.session_state.tesseract_configured = configure_tesseract()
-if "last_uploaded_file" not in st.session_state: 
+if "last_uploaded_file" not in st.session_state:
     st.session_state.last_uploaded_file = None
-if "show_uploader" not in st.session_state: 
+if "show_uploader" not in st.session_state:
     st.session_state.show_uploader = False
-if "search_query" not in st.session_state: 
+if "search_query" not in st.session_state:
     st.session_state.search_query = ""
-if "menu_open" not in st.session_state: 
+if "menu_open" not in st.session_state:
     st.session_state.menu_open = None
-if "rename_buffers" not in st.session_state: 
+if "rename_buffers" not in st.session_state:
     st.session_state.rename_buffers = {}
 
 # ===== NEW CHAT =====
 def new_chat(name=None):
     chat_id = str(datetime.now().timestamp())
-    chat_name = name or f"Chat {len(st.session_state.chats) + 1}"
-    st.session_state.chats[chat_id] = {
+    chat_name = name or "New chat"
+    st.session_state.chat_history[chat_id] = {
         "name": chat_name,
         "messages": [],
         "created": datetime.now(),
@@ -482,15 +504,15 @@ with st.sidebar:
     )
     st.session_state.search_query = search_query
     
-    st.markdown("**Chats**")
+    st.markdown("**Chat History**")
     
     # Chat History
-    if not st.session_state.chats:
+    if not st.session_state.chat_history:
         st.info("No chats yet. Start a conversation!")
     else:
         # Filter chats based on search
         filtered_chats = {}
-        for chat_id, chat in st.session_state.chats.items():
+        for chat_id, chat in st.session_state.chat_history.items():
             if not search_query or search_query.lower() in chat["name"].lower():
                 filtered_chats[chat_id] = chat
         
@@ -540,10 +562,10 @@ with st.sidebar:
                     with menu_cols[1]:
                         if st.button("Delete", key=f"delete_{chat_id}"):
                             if st.session_state.active_chat == chat_id:
-                                remaining = list(st.session_state.chats.keys())
+                                remaining = list(st.session_state.chat_history.keys())
                                 remaining.remove(chat_id)
                                 st.session_state.active_chat = remaining[0] if remaining else None
-                            del st.session_state.chats[chat_id]
+                            del st.session_state.chat_history[chat_id]
                             st.session_state.menu_open = None
                             st.rerun()
                 
@@ -562,7 +584,7 @@ with st.sidebar:
                     with name_cols[0]:
                         if st.button("Save", key=f"save_rename_{chat_id}"):
                             if new_name.strip():
-                                st.session_state.chats[chat_id]["name"] = new_name.strip()
+                                st.session_state.chat_history[chat_id]["name"] = new_name.strip()
                             st.session_state.menu_open = None
                             st.rerun()
                     with name_cols[1]:
@@ -583,7 +605,7 @@ with main_col:
         </div>
         """, unsafe_allow_html=True)
     else:
-        chat = st.session_state.chats[st.session_state.active_chat]
+        chat = st.session_state.chat_history[st.session_state.active_chat]
         chat_container = st.container()
         
         with chat_container:
@@ -666,7 +688,7 @@ if st.session_state.show_uploader:
             if st.session_state.active_chat is None:
                 new_chat()
             
-            chat = st.session_state.chats[st.session_state.active_chat]
+            chat = st.session_state.chat_history[st.session_state.active_chat]
             
             # Process uploaded file
             extracted_text, file_info = extract_text_from_file(uploaded_file)
@@ -699,7 +721,7 @@ if prompt:
     if st.session_state.active_chat is None:
         new_chat()
     
-    chat = st.session_state.chats[st.session_state.active_chat]
+    chat = st.session_state.chat_history[st.session_state.active_chat]
     
     # Capture file context
     file_snapshot = {}
@@ -711,6 +733,11 @@ if prompt:
         file_snapshot[lf["name"]] = lf["file_info"]
         uploaded_images_snapshot = lf.get("uploaded_images", {})
         file_context = lf["text"]
+    
+    # If this is the FIRST message in the chat, set the chat 'topic' as name
+    if len(chat["messages"]) == 0:
+        topic = derive_topic_from_text(prompt, max_words=4)
+        chat["name"] = topic
     
     # Append user message
     chat["messages"].append({
@@ -725,7 +752,7 @@ if prompt:
 
 # ===== STREAM AI RESPONSE =====
 if st.session_state.active_chat:
-    chat = st.session_state.chats[st.session_state.active_chat]
+    chat = st.session_state.chat_history[st.session_state.active_chat]
     
     if chat["messages"] and chat["messages"][-1]["role"] == "user":
         last_msg = chat["messages"][-1]
@@ -766,8 +793,8 @@ if st.session_state.active_chat:
             chat["messages"].append({
                 "role": "assistant",
                 "message": bot_reply,
-                "uploaded_files": last_msg["uploaded_files"],
-                "uploaded_images": last_msg["uploaded_images"],
+                "uploaded_files": last_msg.get("uploaded_files"),
+                "uploaded_images": last_msg.get("uploaded_images"),
                 "file_context": last_msg.get("file_context")
             })
             
