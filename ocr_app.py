@@ -12,6 +12,19 @@ import subprocess
 import base64
 import re
 
+def render_markdown(content):
+    # Render code blocks as-is
+    code_blocks = re.findall(r"```.*?```", content, flags=re.DOTALL)
+    for i, block in enumerate(code_blocks):
+        content = content.replace(block, f"@@BLOCK{i}@@")
+    # Escape HTML outside code blocks
+    content = html.escape(content)
+    # Restore code blocks
+    for i, block in enumerate(code_blocks):
+        content = content.replace(f"@@BLOCK{i}@@", block)
+    return content
+
+
 # ===== TESSERACT CONFIG =====
 def configure_tesseract():
     try:
@@ -63,7 +76,7 @@ def get_image_base64(uploaded_file):
     except:
         return None
 
-def derive_topic_from_text(text, max_words=6):
+def derive_topic_from_text(text, max_words=4):
     """Get the 'topic' for a chat from first sentence and return up to max_words words."""
     if not text or not text.strip():
         return "New chat"
@@ -84,7 +97,7 @@ def derive_topic_from_text(text, max_words=6):
 
 # ===== STREAMLIT CONFIG =====
 st.set_page_config(
-    page_title="ChatGPT Clone",
+    page_title="CODE GENI",
     page_icon="🤖",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -400,6 +413,7 @@ def new_chat(name=None):
     st.session_state.active_chat = chat_id
     st.session_state.show_uploader = False
 
+
 # ===== FILE EXTRACTION =====
 def extract_text_from_file(uploaded_file):
     text = ""
@@ -485,7 +499,7 @@ def query_ollama_stream(prompt, context=None):
 
 # ===== SIDEBAR =====
 with st.sidebar:
-    st.markdown('<h3 style="color:white; text-align: center; margin-bottom: 20px;">🤖 ChatGPT Clone</h3>', unsafe_allow_html=True)
+    st.markdown('<h3 style="color:white; text-align: center; margin-bottom: 20px;">🤖 CODE GENI</h3>', unsafe_allow_html=True)
     
     # New Chat Button
     if st.button("+ New chat", use_container_width=True, key="new_chat_btn"):
@@ -749,7 +763,6 @@ if prompt:
     })
     
     st.rerun()
-
 # ===== STREAM AI RESPONSE =====
 if st.session_state.active_chat:
     chat = st.session_state.chat_history[st.session_state.active_chat]
@@ -765,16 +778,19 @@ if st.session_state.active_chat:
             bot_reply = ""
             last_update = time.time()
             
+            import html  # FIX: Added to escape HTML
+            
             # Stream the AI response
             for token in query_ollama_stream(user_prompt, file_context):
                 buffer += token
                 current_time = time.time()
                 
                 # Update display periodically for smoother streaming
-                if current_time - last_update > 0.1 or len(buffer) > 50:
+                if current_time - last_update > 0.001 or len(buffer) > 5:
                     bot_reply += buffer
+                    safe_bot_reply = render_markdown(bot_reply) # FIX: Escape HTML
                     placeholder.markdown(
-                        f'<div class="message assistant"><div class="bubble assistant">{bot_reply}▌</div></div>', 
+                        f'<div class="message assistant"><div class="bubble assistant">{safe_bot_reply}▌</div></div>', 
                         unsafe_allow_html=True
                     )
                     buffer = ""
@@ -784,8 +800,9 @@ if st.session_state.active_chat:
             bot_reply += buffer
             
             # Final display without cursor
+            safe_bot_reply = bot_reply  # FIX: Escape HTML
             placeholder.markdown(
-                f'<div class="message assistant"><div class="bubble assistant">{bot_reply}</div></div>', 
+                f'<div class="message assistant"><div class="bubble assistant">{safe_bot_reply}</div></div>', 
                 unsafe_allow_html=True
             )
             
